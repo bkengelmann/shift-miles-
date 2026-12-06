@@ -1,4 +1,4 @@
-const CACHE = "shift-miles-2026-11-26";
+const CACHE = "shift-miles-2026-12-06";
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(["./", "index.html", "icon-180.png", "manifest.webmanifest"])));
   self.skipWaiting();
