@@ -119,6 +119,9 @@ ul{list-style:none;margin:0;padding:0}
 .help ol,ol.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px}
 .est{color:var(--accent);font-weight:600}
 code.url{font:500 13px/1.35 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;background:var(--bg);padding:6px 8px;border-radius:6px;display:block}
+.odo-field{font:600 16px/1.2 var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--ink);gap:4px}
+.odo-field .hint{font:400 13px/1.3 var(--body);letter-spacing:0;text-transform:none;color:var(--muted);margin-bottom:4px}
+.odo-field.end input{border:2px solid var(--accent);background:var(--surface)}
 .pinbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
 .pinbtn svg{width:20px;height:20px;flex:none}
 .pinbtn[disabled]{opacity:.6;cursor:default}
@@ -155,7 +158,7 @@ code.url{font:500 13px/1.35 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;
 <script>
 "use strict";
 /* Shown in Setup so drivers can tell which version they have. Change it, and CACHE in sw.js, with each release. */
-const VERSION = "2026-12-08";
+const VERSION = "2026-12-08.2";
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -581,7 +584,7 @@ const msg = k => '<p class="note" id="' + k + '-msg" role="status">' + esc(ui.no
 
 function liveText(raw){
   const a = S.meta.active, v = parseFloat(raw);
-  if (!(v >= a.odo)) return String(raw).trim() ? "That is below your start reading" : "Enter the reading to see miles driven";
+  if (!(v >= a.odo)) return String(raw).trim() ? "That is below your start odometer of " + a.odo : "Type your end odometer to see miles driven";
   const mi = r1(v - a.odo);
   return fmtMi(mi) + " miles driven · " + fmtUsd(mi * rateFor(localDate(new Date(a.start)))) + " deduction";
 }
@@ -595,12 +598,12 @@ function viewShift(){
     html += '<form class="card" id="end-form" novalidate><h2>' + (o ? "Shift reopened" : "Shift in progress") + "</h2>" +
       (o ? '<p class="warn">Previously ended at ' + o.odo1 + (o.t1 ? " at " + fmtTime(o.t1) : "") + (o.place1 ? ", " + esc(o.place1) : "") + ", " + fmtMi(tot(o)) + " mi. Enter the reading where you finish now. The end location is stamped again.</p>" : "") +
       (hours > 12 && !o ? '<p class="warn">This shift has been open for ' + Math.round(hours) + " hours. If you forgot to end it, enter the reading from when you stopped, or discard it and add the shift by hand.</p>" : "") +
-      odoPlate(a.odo) +
+      '<div class="odo-pair"><div class="stack"><h3>Start odometer</h3>' + odoPlate(a.odo) + "</div></div>" +
       '<p class="note">Started ' + fmtDay(localDate(started)) + " at " + fmtTime(hhmm(started)) + " for " + esc(a.services.map(svcName).join(" + ")) +
       (manyVehicles() ? " in " + esc(vehName(a.veh)) : "") + ".</p>" +
       (a.place0 || a.loc0 ? '<p class="note">Started from ' + [a.place0 ? esc(a.place0) : "", a.loc0 ? locLink(a.loc0) : ""].filter(Boolean).join(", ") + "</p>" : "") +
       (a.photo0 ? '<div class="photo-row">' + thumb(a.photo0, "Start odometer photo") + '<span class="note">Start photo</span></div>' : "") +
-      '<label for="end-odo">Odometer now<input class="big" id="end-odo" inputmode="decimal" autocomplete="off" value="' + esc(endOdo) + '" placeholder="' + (o ? o.odo1 : a.odo) + '"></label>' +
+      '<label for="end-odo" class="odo-field end">End odometer<span class="hint">The reading on your dash now</span><input class="big" id="end-odo" inputmode="decimal" autocomplete="off" value="' + esc(endOdo) + '" placeholder="Type end reading"></label>' +
       '<p class="live" id="live-miles">' + liveText(endOdo) + "</p>" + photoField("end") + locField("end") +
       (o && o.photo1 && m.photoOn ? '<p class="note">The end photo from before is kept unless you take a new one.</p>' : "") +
       placeField("end-place", "Ending at, optional", pf && pf.kind === "end" ? pf.place : "", "Last stop") +
@@ -624,7 +627,7 @@ function viewShift(){
     html += '<form class="card" id="start-form" novalidate><h2>Start a shift</h2>' +
       '<div><h3 style="margin-bottom:8px">Driving for</h3>' + chips(ps && ps.svcs.length ? ps.svcs : last) + '<p class="note" style="margin-top:8px">Pick two if you are running both at once. Miles are split evenly between them.</p></div>' +
       (manyVehicles() ? vehSelect("start-veh", m.vehicle) : "") +
-      '<label for="start-odo">Odometer at start<input class="big" id="start-odo" inputmode="decimal" autocomplete="off" value="' + (ps && ps.odo != null ? ps.odo : (m.lastOdo[m.vehicle] ?? "")) + '" placeholder="48210.4"></label>' +
+      '<label for="start-odo" class="odo-field">Start odometer<span class="hint">The reading on your dash before you head out</span><input class="big" id="start-odo" inputmode="decimal" autocomplete="off" value="' + (ps && ps.odo != null ? ps.odo : (m.lastOdo[m.vehicle] ?? "")) + '" placeholder="48210.4"></label>' +
       photoField("start") + locField("start") +
       placeField("start-place", "Starting from, optional", ps ? ps.place : "", "Pick a saved place or type one") +
       (m.commute !== "off" ? '<label class="check" for="start-home"><input type="checkbox" id="start-home" checked>' + homeWord() + "</label>" : "") +
@@ -815,7 +818,7 @@ function viewHelp(){
   const standalone = navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
   return '<section class="card help"><h2>How Shift Miles works</h2><ol>' +
     "<li><b>Start a shift</b> when you head out. Pick the app you are driving for, type the odometer reading and tap Log location to see where it lands.</li>" +
-    "<li><b>End the shift</b> when you are done and type the reading again. Add your earnings to see pay per mile and per hour on the Totals tab.</li>" +
+    "<li><b>End the shift</b> when you are done and type the reading into End odometer. Add your earnings to see pay per mile and per hour on the Totals tab.</li>" +
     "<li><b>Save your stores</b> on the Setup tab. Shifts that start or end there are labeled for you.</li>" +
     "<li><b>At tax time,</b> the Totals tab has your business miles and the deduction at the IRS rate, with a CSV and a one-page summary for your tax preparer.</li>" +
     "<li><b>Your log stays on this phone.</b> Nothing is uploaded. Save a backup file from the Setup tab now and then.</li></ol>" +
@@ -1012,7 +1015,7 @@ document.addEventListener("submit", async e => {
     });
   } else if (f.id === "end-form"){
     const a = m.active, odo1 = numVal("#end-odo");
-    if (!(odo1 >= a.odo)) return setErr("#end-err", "The reading must be a number at or above your start of " + a.odo + ".");
+    if (!(odo1 >= a.odo)) return setErr("#end-err", "Your end odometer must be a number at or above your start odometer of " + a.odo + ".");
     const o = a.orig;
     if (o && odo1 < o.odo1 && ui.lowOk !== odo1){ ui.lowOk = odo1; return setErr("#end-err", "That is below the " + o.odo1 + " you logged before. Tap End shift again if you are correcting it."); }
     ui.lowOk = null;
