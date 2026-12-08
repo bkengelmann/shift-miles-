@@ -37,6 +37,9 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0}
+/* No double-tap zoom anywhere in the app. */
+html,body,button,a,input,select,label{touch-action:manipulation}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{background:var(--bg);color:var(--ink);font:400 16px/1.45 var(--body);font-variant-numeric:tabular-nums}
 .wrap{max-width:540px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));display:flex;flex-direction:column;gap:16px}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -116,6 +119,20 @@ ul{list-style:none;margin:0;padding:0}
 .help ol,ol.steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px}
 .est{color:var(--accent);font-weight:600}
 code.url{font:500 13px/1.35 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;background:var(--bg);padding:6px 8px;border-radius:6px;display:block}
+.pinbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
+.pinbtn svg{width:20px;height:20px;flex:none}
+.pinbtn[disabled]{opacity:.6;cursor:default}
+.pin{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;align-items:center;background:var(--odo);color:var(--odo-ink);border-radius:8px;padding:12px 14px}
+.pin .tick{grid-row:1/4;width:34px;height:34px;border-radius:50%;background:var(--odo-tenth);color:var(--odo-tenth-ink);display:flex;align-items:center;justify-content:center}
+.pin .tick svg{width:20px;height:20px}
+.pin .lbl{font:600 12px/1.2 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--odo-tenth)}
+.pin b{font:700 22px/1.1 var(--display);letter-spacing:.02em;overflow-wrap:anywhere}
+.pin .meta{font-size:13px;opacity:.85;overflow-wrap:anywhere}
+.pin a{color:inherit}
+.pin-again{align-self:flex-start}
+@media (prefers-reduced-motion:no-preference){.pin.fresh{animation:pinIn .45s ease-out}.pin.fresh .tick{animation:pinTick .6s ease-out}}
+@keyframes pinIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes pinTick{0%{transform:scale(.4)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
 @media (max-width:380px){.odo span{font-size:28px;min-width:23px;padding:6px 5px}.figs{grid-template-columns:1fr 1fr}}
 @media (prefers-reduced-motion:no-preference){.btn,.chip{transition:opacity .12s}.btn:active,.chip:active{opacity:.7}}
 </style>
@@ -138,7 +155,7 @@ code.url{font:500 13px/1.35 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;
 <script>
 "use strict";
 /* Shown in Setup so drivers can tell which version they have. Change it, and CACHE in sw.js, with each release. */
-const VERSION = "2026-11-26";
+const VERSION = "2026-12-08";
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -195,7 +212,7 @@ function fixMeta(m){
     gps: m.gps !== false, lastBackup: m.lastBackup || null, seenHelp: !!m.seenHelp, photoOn: m.photoOn !== false};
 }
 let S = {meta: blankMeta(), shifts: []};
-const ui = {tab:"shift", year:String(new Date().getFullYear()), veh:null, form:null, confirm:null, discard:false, restore:null, gapOk:null, note:{}, help:false, prefill:null, photo:{}, allPhotos:null, restorePhotos:null};
+const ui = {tab:"shift", year:String(new Date().getFullYear()), veh:null, form:null, confirm:null, discard:false, restore:null, gapOk:null, note:{}, help:false, prefill:null, photo:{}, loc:{}, locErr:{}, locTok:{}, allPhotos:null, restorePhotos:null};
 
 const homeSigned = s => (s.homeMode === "sub" ? -1 : 1) * (s.homeMiles || 0);
 const tot = s => Math.max(0, (s.miles || 0) + homeSigned(s));
@@ -316,6 +333,12 @@ const getFix = () => new Promise((res, rej) => {
   if (!navigator.geolocation) return rej(new Error("nogps"));
   navigator.geolocation.getCurrentPosition(p => res({lat: +p.coords.latitude.toFixed(5), lon: +p.coords.longitude.toFixed(5)}), rej, {enableHighAccuracy:true, timeout:15000, maximumAge:30000});
 });
+/* The Log location button: always a fresh fix (no cached one), and how close it is in meters. */
+const getPin = () => new Promise((res, rej) => {
+  if (!navigator.geolocation) return rej(new Error("nogps"));
+  navigator.geolocation.getCurrentPosition(p => res({loc: {lat: +p.coords.latitude.toFixed(5), lon: +p.coords.longitude.toFixed(5)}, acc: Math.round(p.coords.accuracy || 0)}),
+    rej, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
+});
 /* Fills in one-way miles from home. Returns "route", "est" (a marked straight-line estimate) or "fail" (kept the miles already there). */
 async function routePlace(p){
   if (!S.meta.homePlace || typeof p.lat !== "number") return false;
@@ -408,6 +431,32 @@ function photoInner(k){
 }
 const photoField = k => S.meta.photoOn ? '<div id="phw-' + k + '">' + photoInner(k) + "</div>" : "";
 function repaintPhoto(k){ const w = $("#phw-" + k); if (w) w.innerHTML = photoInner(k); }
+
+/* ---------- Log location button ----------
+   Tapping it takes a GPS fix right then and shows where it landed. That spot is used when the shift starts or ends.
+   If it is not tapped, the app stamps the location on its own as before (when that is on in Setup), so nothing is logged twice. */
+const PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.6"/></svg>';
+const TICK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const PIN_FRESH_MS = 30 * 6e4;
+function locInner(k){
+  const c = ui.loc[k], err = ui.locErr[k] || "";
+  if (c === "wait") return '<button type="button" class="btn ghost pinbtn" disabled>' + PIN_SVG + "Getting your location</button>";
+  if (!c) return '<button type="button" class="btn ghost pinbtn" data-act="pin" data-k="' + k + '">' + PIN_SVG + "Log location</button>" +
+    (err ? '<p class="err" role="alert">' + esc(err) + "</p>" : "");
+  const t = new Date(c.at);
+  return '<div class="pin' + (c.fresh ? " fresh" : "") + '" role="status"><span class="tick">' + TICK_SVG + '</span><span class="lbl">Location logged</span>' +
+    "<b>" + esc(c.place || "Unsaved spot") + "</b>" +
+    '<span class="meta">' + fmtTime(hhmm(t)) + (c.acc ? " · within " + (c.acc >= 1000 ? (c.acc / 1609.344).toFixed(1) + " mi" : c.acc + " m") : "") + " · " + locLink(c.loc) + "</span></div>" +
+    (c.acc > 200 ? '<p class="warn">That fix is rough. Tap Log again for a closer one.</p>' : "") +
+    '<button type="button" class="btn small ghost pin-again" data-act="pin" data-k="' + k + '">Log again</button>';
+}
+const locField = k => '<div class="stack" id="locw-' + k + '">' + locInner(k) + "</div>";
+function repaintLoc(k){ const w = $("#locw-" + k); if (w) w.innerHTML = locInner(k); if (ui.loc[k] && ui.loc[k].fresh) ui.loc[k].fresh = false; }
+/* Hands over the spot from the button when the shift starts or ends, and clears it. Older than 30 minutes is not used. */
+function takePin(k){
+  const c = ui.loc[k]; ui.loc[k] = null; ui.locErr[k] = ""; ui.locTok[k] = (ui.locTok[k] || 0) + 1;
+  return c && typeof c === "object" && Date.now() - c.at < PIN_FRESH_MS ? c : null;
+}
 
 /* ---------- links for iPhone Shortcuts ----------
    ?start=walmart-louise-ave&odo=48210.4&svc=spark fills in the Start form; ?end=home&odo=48262 fills in the End form.
@@ -552,7 +601,7 @@ function viewShift(){
       (a.place0 || a.loc0 ? '<p class="note">Started from ' + [a.place0 ? esc(a.place0) : "", a.loc0 ? locLink(a.loc0) : ""].filter(Boolean).join(", ") + "</p>" : "") +
       (a.photo0 ? '<div class="photo-row">' + thumb(a.photo0, "Start odometer photo") + '<span class="note">Start photo</span></div>' : "") +
       '<label for="end-odo">Odometer now<input class="big" id="end-odo" inputmode="decimal" autocomplete="off" value="' + esc(endOdo) + '" placeholder="' + (o ? o.odo1 : a.odo) + '"></label>' +
-      '<p class="live" id="live-miles">' + liveText(endOdo) + "</p>" + photoField("end") +
+      '<p class="live" id="live-miles">' + liveText(endOdo) + "</p>" + photoField("end") + locField("end") +
       (o && o.photo1 && m.photoOn ? '<p class="note">The end photo from before is kept unless you take a new one.</p>' : "") +
       placeField("end-place", "Ending at, optional", pf && pf.kind === "end" ? pf.place : "", "Last stop") +
       '<div class="grid2"><label for="end-earn">Earnings, optional<input id="end-earn" inputmode="decimal" autocomplete="off" placeholder="$" value="' + (o && o.earn ? o.earn : "") + '"></label>' +
@@ -576,7 +625,7 @@ function viewShift(){
       '<div><h3 style="margin-bottom:8px">Driving for</h3>' + chips(ps && ps.svcs.length ? ps.svcs : last) + '<p class="note" style="margin-top:8px">Pick two if you are running both at once. Miles are split evenly between them.</p></div>' +
       (manyVehicles() ? vehSelect("start-veh", m.vehicle) : "") +
       '<label for="start-odo">Odometer at start<input class="big" id="start-odo" inputmode="decimal" autocomplete="off" value="' + (ps && ps.odo != null ? ps.odo : (m.lastOdo[m.vehicle] ?? "")) + '" placeholder="48210.4"></label>' +
-      photoField("start") +
+      photoField("start") + locField("start") +
       placeField("start-place", "Starting from, optional", ps ? ps.place : "", "Pick a saved place or type one") +
       (m.commute !== "off" ? '<label class="check" for="start-home"><input type="checkbox" id="start-home" checked>' + homeWord() + "</label>" : "") +
       '<p class="err" id="start-err" role="alert"></p>' +
@@ -722,6 +771,7 @@ function viewSetup(){
     (h && m.places.some(p => typeof p.lat === "number") ? '<button class="link" data-act="routes-all">Look up driving miles for every pinned place</button>' : "") + msg("place") + "</section>";
 
   html += '<section class="card"><h3>Location</h3><label class="check" for="gps-on"><input type="checkbox" id="gps-on"' + (m.gps ? " checked" : "") + '>Stamp my location when a shift starts and ends</label>' +
+    '<p class="note">To see it happen, tap Log location on the Shift tab before you start or end. That spot is used instead, so nothing is logged twice. With this off, the button still works.</p>' +
     '<p class="note">Your phone asks for permission the first time. The app has to be open on screen to get a fix, so it cannot follow your route in the background.</p></section>' +
     '<section class="card"><h3>Odometer photos</h3><label class="check" for="photo-on"><input type="checkbox" id="photo-on"' + (m.photoOn ? " checked" : "") + '>Show a camera button when a shift starts and ends</label>' +
     '<p class="note">Photos are optional extra proof. The log you keep at the time of each shift is the record the IRS asks for. Each photo is shrunk before saving, stays on this phone, and goes into your backup file, which makes the file bigger.</p>' +
@@ -764,7 +814,7 @@ function shortcutsCard(){
 function viewHelp(){
   const standalone = navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
   return '<section class="card help"><h2>How Shift Miles works</h2><ol>' +
-    "<li><b>Start a shift</b> when you head out. Pick the app you are driving for and type the odometer reading.</li>" +
+    "<li><b>Start a shift</b> when you head out. Pick the app you are driving for, type the odometer reading and tap Log location to see where it lands.</li>" +
     "<li><b>End the shift</b> when you are done and type the reading again. Add your earnings to see pay per mile and per hour on the Totals tab.</li>" +
     "<li><b>Save your stores</b> on the Setup tab. Shifts that start or end there are labeled for you.</li>" +
     "<li><b>At tax time,</b> the Totals tab has your business miles and the deduction at the IRS rate, with a CSV and a one-page summary for your tax preparer.</li>" +
@@ -836,6 +886,18 @@ document.addEventListener("click", async e => {
   if (act === "photo-close"){ document.querySelectorAll(".viewer").forEach(v => v.remove()); return; }
   if (act === "photo-view-pending"){ showPhoto(ui.photo[b.dataset.k]); return; }
   if (act === "photo-view"){ const pid = b.dataset.photo; try { showPhoto(photoCache[pid] || await photoGet(pid)); } catch(err){} return; }
+  if (act === "pin"){
+    const k = b.dataset.k, tok = ui.locTok[k] = (ui.locTok[k] || 0) + 1;
+    ui.loc[k] = "wait"; ui.locErr[k] = ""; repaintLoc(k);
+    try {
+      const g = await getPin(); if (ui.locTok[k] !== tok) return;
+      const near = nearestPlace(g.loc), pf = $("#" + k + "-place");
+      ui.loc[k] = {loc: g.loc, acc: g.acc, at: Date.now(), place: near ? near.name : (pf ? pf.value.trim() : ""), fresh: true};
+      if (pf && near && !pf.value.trim()) pf.value = near.name;
+      try { if (navigator.vibrate) navigator.vibrate(40); } catch(err){}
+    } catch(err){ if (ui.locTok[k] !== tok) return; ui.loc[k] = null; ui.locErr[k] = fixErr(err); }
+    repaintLoc(k); return;
+  }
   if (act === "photo-drop"){ delete ui.photo[b.dataset.k]; repaintPhoto(b.dataset.k); return; }
   if (act === "copy-link"){
     try { await navigator.clipboard.writeText(b.dataset.url); note("links", "Copied. Paste it into the URL action in Shortcuts."); }
@@ -851,10 +913,10 @@ document.addEventListener("click", async e => {
   if (act === "del-no"){ ui.confirm = null; render(); return; }
   if (act === "del-yes"){ const gone = S.shifts.find(x => x.id === id); if (gone) dropPhotos(gone.photo0, gone.photo1); S.shifts = S.shifts.filter(x => x.id !== id); ui.confirm = null; commit(); render(); return; }
   if (act === "reopen"){ reopen(id); ui.tab = "shift"; ui.form = null; ui.confirm = null; ui.discard = false; render(); window.scrollTo(0, 0); return; }
-  if (act === "unreopen"){ if (m.active && m.active.orig){ S.shifts.push(m.active.orig); m.active = null; } ui.discard = false; ui.photo = {}; commit(); render(); return; }
+  if (act === "unreopen"){ if (m.active && m.active.orig){ S.shifts.push(m.active.orig); m.active = null; } ui.discard = false; ui.photo = {}; takePin("end"); commit(); render(); return; }
   if (act === "discard"){ ui.discard = true; render(); return; }
   if (act === "discard-no"){ ui.discard = false; render(); return; }
-  if (act === "discard-yes"){ if (m.active) dropPhotos(m.active.photo0, m.active.orig && m.active.orig.photo1); ui.photo = {}; ui.prefill = null; m.active = null; ui.discard = false; commit(); render(); return; }
+  if (act === "discard-yes"){ if (m.active) dropPhotos(m.active.photo0, m.active.orig && m.active.orig.photo1); ui.photo = {}; ui.prefill = null; takePin("end"); m.active = null; ui.discard = false; commit(); render(); return; }
   if (act === "svc-del"){
     const used = S.shifts.some(s => s.services.includes(id)) || (m.active && m.active.services.includes(id));
     if (used) m.services.find(s => s.id === id).gone = true; else m.services = m.services.filter(s => s.id !== id);
@@ -941,9 +1003,10 @@ document.addEventListener("submit", async e => {
     if (last != null && odo < last && ui.gapOk !== odo){ ui.gapOk = odo; return setErr("#start-err", "That is below your last end reading of " + last + " for this vehicle. Check the number, or tap Start shift again to use it."); }
     const hb = $("#start-home"), st0 = Date.now();
     m.vehicle = veh; ui.gapOk = null; ui.prefill = null;
-    m.active = {start: st0, odo, services: svcs, veh, home: !!(hb && hb.checked), loc0: null, place0: val("#start-place"), photo0: storePhoto("start")};
+    const pin = takePin("start");
+    m.active = {start: st0, odo, services: svcs, veh, home: !!(hb && hb.checked), loc0: pin ? pin.loc : null, place0: val("#start-place"), photo0: storePhoto("start")};
     commit(); render();
-    stampLocation(loc => {
+    if (!pin) stampLocation(loc => {
       const a = S.meta.active; if (!a || a.start !== st0) return;
       a.loc0 = loc; if (!a.place0){ const p = nearestPlace(loc); if (p) a.place0 = p.name; }
     });
@@ -957,15 +1020,16 @@ document.addEventListener("submit", async e => {
     if (earn === null || fees === null) return;
     const st = new Date(a.start), date = o ? o.date : localDate(st), sid = o ? o.id : newId(), p1 = val("#end-place");
     const ph1 = storePhoto("end"); if (ph1 && o && o.photo1) dropPhotos(o.photo1);
+    const pin = takePin("end");
     ui.prefill = null;
     S.shifts.push({id: sid, date, startMs: a.start, t0: o ? o.t0 : hhmm(st), t1: hhmm(), veh: a.veh || m.vehicles[0].id, odo0: a.odo, odo1, miles: r1(odo1 - a.odo),
       homeAuto: !!a.home, homeMode: o && o.homeMiles > 0 ? o.homeMode || "add" : (m.commute === "sub" ? "sub" : "add"),
       homeMiles: a.home ? commuteFor(a.place0, p1) : (o ? o.homeMiles || 0 : 0),
-      services: a.services, earn, fees, note: val("#end-note"), place0: a.place0 || "", place1: p1, loc0: a.loc0 || null, loc1: null,
+      services: a.services, earn, fees, note: val("#end-note"), place0: a.place0 || "", place1: p1, loc0: a.loc0 || null, loc1: pin ? pin.loc : null,
       photo0: a.photo0 || null, photo1: ph1 || (o ? o.photo1 || null : null)});
     m.lastOdo[a.veh || m.vehicles[0].id] = odo1; m.active = null;
     commit(); render();
-    stampLocation(loc => {
+    if (!pin) stampLocation(loc => {
       const s = S.shifts.find(x => x.id === sid); if (!s) return;
       s.loc1 = loc;
       if (!s.place1){ const p = nearestPlace(loc); if (p){ s.place1 = p.name; if (s.homeAuto) s.homeMiles = commuteFor(s.place0, s.place1); } }
