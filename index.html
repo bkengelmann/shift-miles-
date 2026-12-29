@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Shift Miles">
@@ -165,7 +165,7 @@ code.url{font:500 13px/1.35 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;
 <script>
 "use strict";
 /* Shown in Setup so drivers can tell which version they have. Change it, and CACHE in sw.js, with each release. */
-const VERSION = "2026-12-29.1";
+const VERSION = "2026-12-29.2";
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -663,7 +663,7 @@ function yearStrip(){
   return '<section class="card"><h3>' + y + ' so far</h3><div class="figs">' +
     '<div class="fig"><b>' + fmtMi(t.mi) + '</b><span>business miles</span></div>' +
     '<div class="fig"><b>' + fmtUsd(t.ded) + '</b><span>mileage deduction</span></div>' +
-    '<div class="fig"><b>' + t.list.length + '</b><span>shifts logged</span></div></div></section>';
+    '<div class="fig"><b>' + t.list.length + '</b><span>' + (t.list.length === 1 ? 'shift' : 'shifts') + ' logged</span></div></div></section>';
 }
 const homeWord = () => S.meta.commute === "sub" ? "Subtract home miles from this shift" : "Add home miles to this shift";
 const lastShift = () => S.shifts.length ? [...S.shifts].sort((x, y) => sortKey(x).localeCompare(sortKey(y))).pop() : null;
